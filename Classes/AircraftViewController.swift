@@ -1,7 +1,7 @@
 /*
  MyFlightbook for iOS - provides native access to MyFlightbook
  pilot's logbook
- Copyright (C) 2013-2025 MyFlightbook, LLC
+ Copyright (C) 2013-2026 MyFlightbook, LLC
  
  This program is free software: you can redistribute it and/or modify
  it under the terms of the GNU General Public License as published by
@@ -28,6 +28,7 @@ import Foundation
 
 @objc public class AircraftViewController : AircraftViewControllerBaseSw, UITextFieldDelegate, UITextViewDelegate {
     var datePicker = UIDatePicker()
+    private lazy var datePickerInputView = DatePickerInputView(picker: datePicker)
 
     enum aircraftSection : Int, CaseIterable {
         case sectInfo = 0, sectFavorite, sectPrefs, sectNotes, sectMaintenance, sectImages
@@ -214,7 +215,7 @@ import Foundation
     
     func dateCell(_ dt : Date, prompt szPrompt: String, tableView : UITableView, expiration dtExpiration : Date?) -> EditCell {
         let ec = EditCell.getEditCellDetail(tableView, withAccessory: vwAccessory)
-        ec.txt.inputView = datePicker
+        ec.txt.inputView = datePickerInputView
         ec.txt.placeholder = String(localized: "(Tap for Today)", comment: "Prompt for date that is currently un-set (tapping sets it to TODAY)")
         ec.txt.delegate = self
         ec.lbl.text = szPrompt

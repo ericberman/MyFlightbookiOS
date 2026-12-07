@@ -98,7 +98,12 @@ public class LEEditController : LogbookEntryBaseTableViewController, EditPropert
         heightTimes = cellTimeBlock.frame.size.height
         
         // And set up remaining inputviews/accessory views
-        idDate.inputView = datePicker
+        // Wrap the inline (calendar) date picker in a self-sizing UIInputView.  Using a bare UIDatePicker as the
+        // inputView leaves the system with a stale height on 2nd+ presentations (extra top margin clips the last row).
+        datePicker.datePickerMode = .date
+        datePicker.preferredDatePickerStyle = .inline
+        datePicker.timeZone = TimeZone(secondsFromGMT: 0)   // Issue #350 - treat date-of-flight always in UTC
+        idDate.inputView = dateInputView
         
         idPopAircraft.inputView = pickerView
         idComments.inputAccessoryView = vwAccessory
@@ -1028,8 +1033,6 @@ public class LEEditController : LogbookEntryBaseTableViewController, EditPropert
             }
             datePicker.date = le.entryData.date
             datePicker.datePickerMode = .date
-            datePicker.timeZone = TimeZone(secondsFromGMT: 0)   // Issue #350 - treat date-of-flight always in UTC
-            datePicker.preferredDatePickerStyle = .inline
         } else if textField == idPopAircraft {
             if le.entryData.aircraftID.intValue > 0 {
                 for i in 0..<selectibleAircraft.count {
@@ -1045,6 +1048,8 @@ public class LEEditController : LogbookEntryBaseTableViewController, EditPropert
         return fShouldEdit
     }
     
+    private lazy var dateInputView = DatePickerInputView(picker: datePicker)
+
     public func textViewDidChange(_ textView: UITextView) {
         // issue #267 - for inexplicable reasons, textview delegate is not the same as textfield delegate.
         le.entryData.comment = textView.text;
