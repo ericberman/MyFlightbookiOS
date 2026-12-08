@@ -73,7 +73,108 @@ import Foundation
     }
     
     @objc public func clearAircraft() {
+        thumbLock.lock()
+        listGeneration += 1
+        thumbLock.unlock()
         rgAircraftForUser = nil
+    }
+    
+    // MARK: Thumbnails
+    // Thumbnails live on the MFBImageInfo (cachedThumb) inside each aircraft, which is archived along with the aircraft by cacheAircraft.
+    // Loading a new aircraft list therefore discards all thumbnails; we reload them here in the background (independent of any view
+    // controller) and then re-cache the aircraft so that they survive an app restart.
+    @objc public static let thumbnailsLoadedNotification = Notification.Name("aircraftThumbnailsLoaded")
+    private let thumbLock = NSLock()
+    private var thumbLoadInProgress = false
+    private var listGeneration = 0
+    
+    // When a new list replaces the old one, reuse any already-loaded thumbnails whose thumbnail URL is unchanged
+    // (a new/changed image has a new URL).  Matching is per image URL, so if the default image now points to a different
+    // image, that one simply won't match and will be loaded by loadThumbnails().
+    private func carryOverThumbnails(from rgOld : [MFBWebServiceSvc_Aircraft]?, to rgNew : [MFBWebServiceSvc_Aircraft]?) {
+        var dictThumbs : [String : UIImage] = [:]
+        for ac in (rgOld ?? []) {
+            for ii in (ac.aircraftImages?.mfbImageInfo as? [MFBWebServiceSvc_MFBImageInfo] ?? []) {
+                if let url = ii.urlThumbnail, !url.isEmpty, let img = ii.cachedThumb {
+                    dictThumbs[url] = img
+                }
+            }
+        }
+        if dictThumbs.isEmpty {
+            return
+        }
+        for ac in (rgNew ?? []) {
+            for ii in (ac.aircraftImages?.mfbImageInfo as? [MFBWebServiceSvc_MFBImageInfo] ?? []) {
+                if ii.cachedThumb == nil, let url = ii.urlThumbnail, let img = dictThumbs[url] {
+                    ii.cachedThumb = img
+                }
+            }
+        }
+    }
+    
+    // The image to use as the thumbnail for an aircraft: its default image if specified, else its first image.
+    @objc public func thumbnailInfo(for ac : MFBWebServiceSvc_Aircraft) -> MFBWebServiceSvc_MFBImageInfo? {
+        guard let rgmfb = ac.aircraftImages?.mfbImageInfo as? [MFBWebServiceSvc_MFBImageInfo], !rgmfb.isEmpty else {
+            return nil
+        }
+        let szDefault = ac.defaultImage ?? ""
+        if szDefault.isEmpty {
+            return rgmfb[0]
+        }
+        return rgmfb.first(where: { ($0.thumbnailFile ?? "").compare(szDefault, options: .caseInsensitive) == .orderedSame }) ?? rgmfb[0]
+    }
+    
+    // Returns the (already-loaded) thumbnail for the aircraft, or nil if there is none or it hasn't been loaded.  Never hits the network.
+    @objc public func cachedThumbnail(for ac : MFBWebServiceSvc_Aircraft) -> UIImage? {
+        return thumbnailInfo(for: ac)?.cachedThumb
+    }
+    
+    @objc public var hasMissingThumbnails : Bool {
+        return (rgAircraftForUser ?? []).contains { ac in
+            if let ii = thumbnailInfo(for: ac) {
+                return ii.cachedThumb == nil
+            }
+            return false
+        }
+    }
+    
+    // Loads any missing thumbnails on a background queue, re-caches the aircraft if any were loaded, and posts thumbnailsLoadedNotification (main thread) when done.
+    @objc public func loadThumbnails() {
+        thumbLock.lock()
+        let rgAc = rgAircraftForUser ?? []
+        if thumbLoadInProgress || rgAc.isEmpty || !MFBNetworkManager.shared.isOnLine {
+            thumbLock.unlock()
+            return
+        }
+        thumbLoadInProgress = true
+        let gen = listGeneration
+        thumbLock.unlock()
+        
+        DispatchQueue.global(qos: .background).async {
+            var fLoadedAny = false
+            for ac in rgAc {
+                guard let ii = self.thumbnailInfo(for: ac), ii.cachedThumb == nil else {
+                    continue
+                }
+                let ci = CommentedImage()
+                ci.imgInfo = ii
+                ci.GetThumbnail()   // fetches and stores into ii.cachedThumb
+                fLoadedAny = fLoadedAny || ii.cachedThumb != nil
+            }
+            
+            self.thumbLock.lock()
+            self.thumbLoadInProgress = false
+            let fStillCurrent = (gen == self.listGeneration)
+            self.thumbLock.unlock()
+            
+            // Persist, but only if the list wasn't replaced while we were loading (otherwise we'd be saving a stale list).
+            if fLoadedAny && fStillCurrent {
+                self.cacheAircraft(rgAc, forUser: MFBProfile.sharedProfile.AuthToken)
+            }
+            DispatchQueue.main.async {
+                NotificationCenter.default.post(name: Aircraft.thumbnailsLoadedNotification, object: self)
+            }
+        }
     }
     
     @objc public static let PrefixSim = "SIM"
@@ -287,6 +388,7 @@ import Foundation
         if (sc.contextFlag == Aircraft.CONTEXT_AIRCRAFTFORUSER) {
             if errorString.isEmpty { // success! {
                 cacheAircraft(rgAircraftForUser ?? [], forUser: MFBProfile.sharedProfile.AuthToken)
+                loadThumbnails()
             } else {
                 // see if this was a refresh attempt.  If so, and if we have a set of aircraft to fall back upon, then we can fall
                 // back on the cache and treat it as a non-error
@@ -297,6 +399,7 @@ import Foundation
         } else if (sc.contextFlag == Aircraft.CONTEXT_DELETE_AIRCRAFT) {
             if errorString.isEmpty {
                 cacheAircraft(rgAircraftForUser!, forUser: MFBProfile.sharedProfile.AuthToken)
+                loadThumbnails()
             }
         }
         
@@ -304,8 +407,13 @@ import Foundation
     }
     
     @objc public func BodyReturned(body : AnyObject) {
+        thumbLock.lock()
+        listGeneration += 1
+        thumbLock.unlock()
         if let resp = body as? MFBWebServiceSvc_AircraftForUserResponse {
+            let rgOld = rgAircraftForUser
             rgAircraftForUser = resp.aircraftForUserResult.aircraft as? [MFBWebServiceSvc_Aircraft]
+            carryOverThumbnails(from: rgOld, to: rgAircraftForUser)
             checkAircraftID()
         } else if let resp = body as? MFBWebServiceSvc_MakesAndModelsResponse {
             rgMakeModels = resp.makesAndModelsResult.simpleMakeModel as? [MFBWebServiceSvc_SimpleMakeModel]
@@ -313,12 +421,16 @@ import Foundation
         }
         else if let resp = body as? MFBWebServiceSvc_AddAircraftForUserResponse {
             if ((resp.addAircraftForUserResult?.aircraft ?? []).count > 0) {
+                let rgOld = rgAircraftForUser
                 rgAircraftForUser = resp.addAircraftForUserResult.aircraft as? [MFBWebServiceSvc_Aircraft]
+                carryOverThumbnails(from: rgOld, to: rgAircraftForUser)
             }
             checkAircraftID()
         } else if let resp = body as? MFBWebServiceSvc_DeleteAircraftForUserResponse {
             if ((resp.deleteAircraftForUserResult?.aircraft ?? []).count > 0) {
+                let rgOld = rgAircraftForUser
                 rgAircraftForUser = resp.deleteAircraftForUserResult.aircraft as? [MFBWebServiceSvc_Aircraft]
+                carryOverThumbnails(from: rgOld, to: rgAircraftForUser)
             }
             self.checkAircraftID()
         }

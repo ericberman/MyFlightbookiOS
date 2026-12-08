@@ -31,6 +31,7 @@
 //
 
 import Foundation
+import UIKit
 
 // MARK: - Enumerations
 
@@ -681,6 +682,42 @@ public class MFBWebServiceSvc_MFBImageInfo : MFBWebServiceSvc_MFBImageInfoBase {
     public override class var soapXsiType : String? { return "MFBImageInfo" }
     public override class var supportsSecureCoding : Bool { return true }   // required on each archivable class
 
+    /// Locally cached thumbnail.  Not a SOAP field; it is archived along with the aircraft (see `encodeFields`).
+    @objc public var cachedThumb : UIImage? = nil
+
+    private static let keyComment = "MFBIIComment"
+    private static let keyThumbnailFile = "MFBIIThumbFile"
+    private static let keyVirtualPath = "MFBIIVirtPath"
+    private static let keyURLFullImage = "MFBIIFullImageURL"
+    private static let keyImageType = "MFBIIImageType"
+    private static let keycachedThumb = "MFBIICachedThumb"
+    private static let keyURLThumbnail = "MFBIIURLThumb"
+
+    // Archive layout is kept compatible with archives written by earlier versions of the app.
+    public override func encodeFields(to encoder : NSCoder) {
+        encoder.encode(comment, forKey: MFBWebServiceSvc_MFBImageInfo.keyComment)
+        encoder.encode(thumbnailFile, forKey: MFBWebServiceSvc_MFBImageInfo.keyThumbnailFile)
+        encoder.encode(virtualPath, forKey: MFBWebServiceSvc_MFBImageInfo.keyVirtualPath)
+        encoder.encode(urlFullImage, forKey: MFBWebServiceSvc_MFBImageInfo.keyURLFullImage)
+        encoder.encode(imageType.rawValue, forKey: MFBWebServiceSvc_MFBImageInfo.keyImageType)
+        encoder.encode(cachedThumb, forKey: MFBWebServiceSvc_MFBImageInfo.keycachedThumb)
+        encoder.encode(urlThumbnail, forKey: MFBWebServiceSvc_MFBImageInfo.keyURLThumbnail)
+    }
+
+    public override func decodeFields(from decoder : NSCoder) {
+        comment = decoder.decodeObject(of: NSString.self, forKey: MFBWebServiceSvc_MFBImageInfo.keyComment) as? String
+        thumbnailFile = decoder.decodeObject(of: NSString.self, forKey: MFBWebServiceSvc_MFBImageInfo.keyThumbnailFile) as? String
+        virtualPath = decoder.decodeObject(of: NSString.self, forKey: MFBWebServiceSvc_MFBImageInfo.keyVirtualPath) as? String
+        urlFullImage = decoder.decodeObject(of: NSString.self, forKey: MFBWebServiceSvc_MFBImageInfo.keyURLFullImage) as? String
+        urlThumbnail = decoder.decodeObject(of: NSString.self, forKey: MFBWebServiceSvc_MFBImageInfo.keyURLThumbnail) as? String
+        if let raw = decoder.decodeObject(of: NSNumber.self, forKey: MFBWebServiceSvc_MFBImageInfo.keyImageType) as? Int {
+            imageType = MFBWebServiceSvc_ImageFileType(rawValue: UInt32(raw))
+        } else {
+            imageType = MFBWebServiceSvc_ImageFileType_JPEG
+        }
+
+        cachedThumb = decoder.decodeObject(of: UIImage.self, forKey: MFBWebServiceSvc_MFBImageInfo.keycachedThumb)
+    }
 }
 
 // MARK: MFBImageInfoBase

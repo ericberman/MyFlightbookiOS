@@ -1,7 +1,7 @@
 /*
     MyFlightbook for iOS - provides native access to MyFlightbook
     pilot's logbook
- Copyright (C) 2010-2025 MyFlightbook, LLC
+ Copyright (C) 2010-2026 MyFlightbook, LLC
  
  This program is free software: you can redistribute it and/or modify
  it under the terms of the GNU General Public License as published by
@@ -407,9 +407,8 @@ public class RecentFlights : PullRefreshTableViewControllerSW, LEEditDelegate, U
                     ci.imgInfo = le.flightImages.mfbImageInfo[0] as? MFBWebServiceSvc_MFBImageInfo
                 } else {
                     // try to get an aircraft image
-                    let ac = Aircraft.sharedAircraft.AircraftByID(le.aircraftID.intValue)
-                    if ac != nil && ac!.aircraftImages.mfbImageInfo.count > 0 {
-                        ci.imgInfo = ac!.aircraftImages.mfbImageInfo[0] as? MFBWebServiceSvc_MFBImageInfo
+                    if let ac = Aircraft.sharedAircraft.AircraftByID(le.aircraftID.intValue) {
+                        ci.imgInfo = Aircraft.sharedAircraft.thumbnailInfo(for: ac)
                     } else {
                         ci.imgInfo = nil
                     }

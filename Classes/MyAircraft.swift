@@ -27,8 +27,6 @@
 import Foundation
 
 public class MyAircraft : PullRefreshTableViewControllerSW, AircraftViewControllerDelegate {
-    var _dictImagesForAircraft : [NSNumber : CommentedImage] = [:]
-    let dictLock = NSLock()
     var rgFavoriteAircraft : [MFBWebServiceSvc_Aircraft] = []
     var rgArchivedAircraft : [MFBWebServiceSvc_Aircraft] = []
     var fNeedsRefresh = false
@@ -41,36 +39,6 @@ public class MyAircraft : PullRefreshTableViewControllerSW, AircraftViewControll
         case sectArchived = 1
     }
         
-    // MARK: - Thread safe dictionary utilities
-    // Non of these functions make any calls that can result in another one being called, so there should be no thread contention/deadlock.
-    func imageForAircraft(_ num : NSNumber) -> CommentedImage? {
-        dictLock.lock()
-        let result = _dictImagesForAircraft[num]
-        dictLock.unlock()
-        return result
-    }
-    
-    func cacheImage(_ ci : CommentedImage, for aircraftID : NSNumber) {
-        dictLock.lock()
-        _dictImagesForAircraft[aircraftID] = ci
-        dictLock.unlock()
-    }
-    
-    func clearImageCache() {
-        dictLock.lock()
-        _dictImagesForAircraft.removeAll()
-        dictLock.unlock()
-    }
-    
-    var hasCachedImages : Bool {
-        get {
-            dictLock.lock()
-            let result = !_dictImagesForAircraft.isEmpty
-            dictLock.unlock()
-            return result
-        }
-    }
-    
     // MARK: - View Lifecycle
     public override func viewDidLoad() {
         super.viewDidLoad()
@@ -78,6 +46,7 @@ public class MyAircraft : PullRefreshTableViewControllerSW, AircraftViewControll
         navigationItem.rightBarButtonItem = UIBarButtonItem(barButtonSystemItem: .compose, target: self, action: #selector(newAircraft))
         navigationItem.leftBarButtonItem = UIBarButtonItem(barButtonSystemItem: .refresh, target: self, action: #selector(refresh))
         initAircraftLists()
+        NotificationCenter.default.addObserver(self, selector: #selector(thumbnailsLoaded), name: Aircraft.thumbnailsLoadedNotification, object: nil)
 
         MFBAppDelegate.threadSafeAppDelegate.registerNotifyResetAll(self)
         
@@ -95,8 +64,9 @@ public class MyAircraft : PullRefreshTableViewControllerSW, AircraftViewControll
         super.viewWillAppear(animated)
         tableView.reloadData()
         
-        if !hasCachedImages {
-            loadThumbnails()
+        // Thumbnails are normally loaded and persisted by Aircraft itself; this only kicks in if some are missing (e.g., the app was killed mid-load)
+        if Aircraft.sharedAircraft.hasMissingThumbnails {
+            Aircraft.sharedAircraft.loadThumbnails()
         }
         
         if fNeedsRefresh && !MFBProfile.sharedProfile.AuthToken.isEmpty {
@@ -104,9 +74,8 @@ public class MyAircraft : PullRefreshTableViewControllerSW, AircraftViewControll
         }
     }
     
-    public override func didReceiveMemoryWarning() {
-        super.didReceiveMemoryWarning()
-        clearImageCache()
+    @objc func thumbnailsLoaded() {
+        tableView.reloadData()
     }
     
     // MARK: - Tableview data source delegate
@@ -151,11 +120,10 @@ public class MyAircraft : PullRefreshTableViewControllerSW, AircraftViewControll
 
         cell.lblMain.attributedText = szTail
 
-        let ci = imageForAircraft(ac.aircraftID)
         let opacity = ac.hideFromSelection.boolValue ? 0.5 : 1.0
         cell.lblMain.alpha = opacity
         cell.imgView.alpha = opacity
-        cell.imgView.image = ((ci?.hasThumbnailCache ?? false) ? ci!.GetThumbnail() : nil) ?? UIImage(named: "noimage")
+        cell.imgView.image = Aircraft.sharedAircraft.cachedThumbnail(for: ac) ?? UIImage(named: "noimage")
     }
     
     private func heightForDynamicCell(at indexPath: IndexPath) -> CGFloat {
@@ -278,7 +246,6 @@ public class MyAircraft : PullRefreshTableViewControllerSW, AircraftViewControll
         }
         
         initAircraftLists()
-        loadThumbnails()
         tableView.reloadData()
     }
     
@@ -322,44 +289,7 @@ public class MyAircraft : PullRefreshTableViewControllerSW, AircraftViewControll
         initAircraftLists()
     }
     
-    // MARK: - Thumbnails
-    func loadThumbnails() {
-        let a = Aircraft.sharedAircraft
-        let rgAc = a.rgAircraftForUser ?? []
-        
-        if rgAc.isEmpty {
-            return  // don't bother with the dispatching below or caching results
-        }
-        
-        DispatchQueue.global(qos: .background).async {
-            for ac in rgAc {
-                let rgmfb = ac.aircraftImages.mfbImageInfo as! [MFBWebServiceSvc_MFBImageInfo]
-                if rgmfb.isEmpty {
-                    continue
-                }
-                let ci = CommentedImage()
-                // get the default image, if present, otherwise take the first image
-                ci.imgInfo = (ac.defaultImage ?? "").isEmpty ? rgmfb[0] : rgmfb.first(where: { mfbii in
-                    mfbii.thumbnailFile.compare(ac.defaultImage, options: .caseInsensitive) == .orderedSame
-                }) ?? rgmfb[0]
-                
-                // get the thumbnail on a background queue
-                ci.GetThumbnail()
-                self.cacheImage(ci, for: ac.aircraftID)
-                
-                if (ci.imgInfo != nil) {
-                    DispatchQueue.main.async {
-                        self.tableView.reloadData()
-                    }
-                }
-            }
-            // Cache the images, but only once we've loaded all of them.
-            a.cacheAircraft(rgAc, forUser: MFBProfile.sharedProfile.AuthToken)
-        }
-    }
-    
     func initAircraftLists() {
-        clearImageCache()
         rgArchivedAircraft.removeAll()
         rgFavoriteAircraft.removeAll()
         
