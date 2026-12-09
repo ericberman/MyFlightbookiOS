@@ -137,29 +137,6 @@ import PrivacySensitiveData
         let _ = setUpWatchSession()
 
         invalidateCachedTotals()
-
-        /*
-         // Hold off on doing age gating until the courts rule things one way or the other.
-        if #available(iOS 26, *) {
-            Task {
-                do {
-                    MFBProfile.sharedProfile.setIsDisabled(false)   // assunme that we will pass the test
-                    let response = try await AgeRangeService.shared.requestAgeRange(ageGates: 16, in: getActiveTabBar()!)
-                    
-                    switch response {
-                    case .declinedSharing:
-                        return
-                    case .sharing(let range):
-                        handleAgeRangeResult(meetsRequirement: (range.lowerBound ?? 18) >= 16)
-                    default:
-                        return
-                    }
-                } catch {
-                    print("Age range request failed: \(error)")
-                }
-            }
-        }
-         */
         
         return true
     }
@@ -297,6 +274,52 @@ import PrivacySensitiveData
         // refreah authtoken if needed and if online with a valid profile
         if !MFBProfile.sharedProfile.UserName.isEmpty && MFBNetworkManager.shared.isOnLine {
             MFBProfile.sharedProfile.RefreshAuthToken()
+        }
+        
+        Task { await checkAgeRange() }
+    }
+
+    // MARK: Age verification
+    private var ageCheckInFlight = false
+
+    /// Topmost presented view controller above the tab bar.
+    @MainActor
+    private func topPresenter() -> UIViewController? {
+        var vc: UIViewController? = getActiveTabBar()
+        while let next = vc?.presentedViewController { vc = next }
+        return vc
+    }
+
+    @MainActor
+    private func checkAgeRange() async {
+        guard #available(iOS 26, *), !ageCheckInFlight else { return }
+        ageCheckInFlight = true
+        defer { ageCheckInFlight = false }
+
+        // Wait (briefly) for any alert or transition to settle; presenting on a
+        // UIAlertController that isn't in the window hierarchy fails silently.
+        var tries = 0
+        while tries < 20, let top = topPresenter(),
+              top is UIAlertController || top.isBeingPresented || top.isBeingDismissed {
+            try? await Task.sleep(for: .milliseconds(250))
+            tries += 1
+        }
+        guard let presenter = topPresenter(), presenter.view.window != nil else { return }
+
+        do {
+            let response = try await AgeRangeService.shared.requestAgeRange(ageGates: 16, in: presenter)
+            switch response {
+            case .sharing(let range):
+                let ok = (range.lowerBound ?? 18) >= 16
+                NSLog("Age range: sharing lower=%@ upper=%@ ok=%@",
+                      String(describing: range.lowerBound), String(describing: range.upperBound), ok ? "true" : "false")
+                if ok { MFBProfile.sharedProfile.setIsDisabled(false) }
+                handleAgeRangeResult(meetsRequirement: ok)
+            default:
+                NSLog("Age range: non-sharing response: %@", String(describing: response))
+            }
+        } catch {
+            print("Age range request failed: \(error)")
         }
     }
     
