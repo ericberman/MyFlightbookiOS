@@ -278,7 +278,7 @@ public class LogbookEntryBaseTableViewController : FlightEditorBaseTableViewCont
         
         // get flight telemetry
         app.mfbloc.stopRecordingFlightData()
-        if (fIsNew) {
+        if fIsNew && !(le.entryData is MFBWebServiceSvc_PendingFlight) { // a pending flight has the ID of a new flight, but already has its telemetry: send that back
             le.entryData.flightData = app.mfbloc.flightDataAsString()
         } else if !le.entryData.isNewOrAwaitingUpload() { // for existing flights, don't send up flighttrackdata
             le.entryData.flightData = nil
